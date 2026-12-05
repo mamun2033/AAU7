@@ -1,0 +1,14 @@
+{
+  "schema_compiles": true,
+  "valid_catalog_passes": true,
+  "book_count": 3,
+  "task3_words": 250,
+  "task4_words": 250,
+  "invalid_year_rejected": true,
+  "invalid_boolean_rejected": true,
+  "duplicate_id_rejected": true,
+  "rendered_books": 3,
+  "browser_errors": [],
+  "invalid_json_field_rejected": true,
+  "markup_rendered_as_text": true
+}

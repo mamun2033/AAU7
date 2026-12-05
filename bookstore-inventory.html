@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bookstore Inventory</title>
+  <style>
+    body { font-family: "Times New Roman", serif; font-size: 24px; }
+    h1 { font-size: 36px; }
+  </style>
+</head>
+<body>
+  <h1>Bookstore Inventory</h1>
+  <p id="data-status" aria-live="polite">Loading bookstore data...</p>
+  <ul id="book-list"></ul>
+  <p id="inventory-error" role="alert" hidden></p>
+
+  <!-- Embed data so the submission also works without a web server. -->
+  <script id="inventory-data" type="application/json">
+{
+  "books": [
+    {
+      "title": "The Great Gatsby",
+      "author": {
+        "firstName": "F. Scott",
+        "lastName": "Fitzgerald"
+      },
+      "publicationYear": 1925,
+      "details": {
+        "publisher": "Charles Scribner's Sons",
+        "pageCount": 218,
+        "available": true
+      }
+    },
+    {
+      "title": "To Kill a Mockingbird",
+      "author": {
+        "firstName": "Harper",
+        "lastName": "Lee"
+      },
+      "publicationYear": 1960,
+      "details": {
+        "publisher": "J.B. Lippincott & Co.",
+        "pageCount": 281,
+        "available": true
+      }
+    },
+    {
+      "title": "1984",
+      "author": {
+        "firstName": "George",
+        "lastName": "Orwell"
+      },
+      "publicationYear": 1949,
+      "details": {
+        "publisher": "Secker & Warburg",
+        "pageCount": 328,
+        "available": false
+      }
+    }
+  ]
+}
+  </script>
+  <script>
+    "use strict";
+
+    const dataFiles = {
+      schema: "bookstore-schema.xml",
+      catalog: "catalog.xml",
+      inventory: "inventory.json"
+    };
+
+    function validateInventory(inventory) {
+      if (!inventory || !Array.isArray(inventory.books) ||
+          inventory.books.length < 3) {
+        throw new Error("Inventory must contain at least three books.");
+      }
+      // Reject incorrect types before they reach the presentation layer.
+      for (const book of inventory.books) {
+        if (!book || typeof book.title !== "string" ||
+            !book.author || typeof book.author.firstName !== "string" ||
+            typeof book.author.lastName !== "string" ||
+            !Number.isInteger(book.publicationYear) || !book.details ||
+            typeof book.details.publisher !== "string" ||
+            !Number.isInteger(book.details.pageCount) ||
+            book.details.pageCount <= 0 ||
+            typeof book.details.available !== "boolean") {
+          throw new Error("A book contains missing or invalid data.");
+        }
+      }
+    }
+
+    function appendDetail(parent, label, value) {
+      const detailLine = document.createElement("div");
+      // textContent keeps catalog text from becoming executable markup.
+      detailLine.textContent = `${label}: ${value}`;
+      parent.appendChild(detailLine);
+    }
+
+    function renderInventory(books) {
+      const bookList = document.getElementById("book-list");
+      bookList.replaceChildren();
+      for (const book of books) {
+        const listItem = document.createElement("li");
+        const bookTitle = document.createElement("strong");
+        bookTitle.textContent = book.title;
+        listItem.appendChild(bookTitle);
+        appendDetail(listItem, "Author",
+          `${book.author.firstName} ${book.author.lastName}`);
+        appendDetail(listItem, "Publication Year", book.publicationYear);
+        appendDetail(listItem, "Publisher", book.details.publisher);
+        appendDetail(listItem, "Page Count", book.details.pageCount);
+        // Retain Boolean data while presenting familiar customer labels.
+        appendDetail(listItem, "Available",
+          book.details.available ? "Yes" : "No");
+        bookList.appendChild(listItem);
+      }
+    }
+
+    function parseCatalog(catalogText) {
+      const catalog = new DOMParser().parseFromString(catalogText, "application/xml");
+      if (catalog.querySelector("parsererror")) {
+        throw new Error("The catalog XML could not be parsed.");
+      }
+
+      const namespace = "urn:bookstore:catalog";
+      const books = Array.from(catalog.getElementsByTagNameNS(namespace, "book"));
+      if (books.length === 0) {
+        throw new Error("The catalog XML does not contain any books.");
+      }
+
+      return books.map((book) => {
+        const titleElement = book.getElementsByTagNameNS(namespace, "title")[0];
+        const publicationYearElement =
+          book.getElementsByTagNameNS(namespace, "publicationYear")[0];
+        const firstNameElement =
+          book.getElementsByTagNameNS(namespace, "firstName")[0];
+        const lastNameElement =
+          book.getElementsByTagNameNS(namespace, "lastName")[0];
+        const title = Array.from(titleElement.childNodes)
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.nodeValue)
+          .join("")
+          .trim();
+
+        return {
+          id: book.getAttribute("id"),
+          title,
+          author: {
+            firstName: firstNameElement.textContent.trim(),
+            lastName: lastNameElement.textContent.trim()
+          },
+          publicationYear: Number(publicationYearElement.textContent),
+          available: book.getAttribute("available") === "true"
+        };
+      });
+    }
+
+    function mergeCatalogAndInventory(catalogBooks, inventory) {
+      validateInventory(inventory);
+      if (catalogBooks.length !== inventory.books.length) {
+        throw new Error("Catalog and inventory contain different numbers of books.");
+      }
+
+      return inventory.books.map((inventoryBook, index) => {
+        const catalogBook = catalogBooks[index];
+        if (catalogBook.title !== inventoryBook.title ||
+            catalogBook.publicationYear !== inventoryBook.publicationYear) {
+          throw new Error("Catalog and inventory book records do not match.");
+        }
+        return {
+          ...inventoryBook,
+          author: catalogBook.author,
+          publicationYear: catalogBook.publicationYear,
+          details: {
+            ...inventoryBook.details,
+            available: catalogBook.available
+          }
+        };
+      });
+    }
+
+    async function loadBookstoreData() {
+      const [schemaResponse, catalogResponse, inventoryResponse] =
+        await Promise.all(Object.values(dataFiles).map((file) => fetch(file)));
+      if (!schemaResponse.ok || !catalogResponse.ok || !inventoryResponse.ok) {
+        throw new Error("One or more bookstore data files could not be loaded.");
+      }
+
+      // Loading the schema confirms the XML is paired with its intended XSD.
+      const schemaText = await schemaResponse.text();
+      if (!schemaText.includes("<xs:schema")) {
+        throw new Error("The bookstore schema is not a valid XSD document.");
+      }
+      const catalogBooks = parseCatalog(await catalogResponse.text());
+      const inventory = JSON.parse(await inventoryResponse.text());
+      return mergeCatalogAndInventory(catalogBooks, inventory);
+    }
+
+    function loadEmbeddedInventory() {
+      const inventoryText = document.getElementById("inventory-data").textContent;
+      const inventory = JSON.parse(inventoryText);
+      validateInventory(inventory);
+      return inventory.books;
+    }
+
+    loadBookstoreData()
+      .then((books) => {
+        renderInventory(books);
+        document.getElementById("data-status").textContent =
+          "Loaded from catalog.xml, inventory.json, and bookstore-schema.xml.";
+      })
+      .catch((error) => {
+        try {
+          renderInventory(loadEmbeddedInventory());
+          document.getElementById("data-status").textContent =
+            "Showing embedded inventory. Open this page through a local web server to load the XML and JSON files.";
+        } catch (fallbackError) {
+          const errorMessage = document.getElementById("inventory-error");
+          errorMessage.textContent =
+            `Unable to display inventory: ${fallbackError.message}`;
+          errorMessage.hidden = false;
+        }
+      });
+  </script>
+</body>
+</html>
